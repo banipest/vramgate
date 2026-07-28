@@ -1,5 +1,11 @@
 import { execFile } from 'node:child_process';
 
+export function classifyGpuQueryFailure(error) {
+  const message = String(error?.message ?? error ?? 'unknown GPU query failure');
+  const fatal = /GPU has fallen off the bus|GPU is lost|NV_ERR_GPU_IS_LOST|Unable to determine the device handle.*Unknown Error/is.test(message);
+  return { message, fatal };
+}
+
 function systemQuery(index) {
   return new Promise((resolve, reject) => {
     execFile('nvidia-smi', [
@@ -34,14 +40,17 @@ export function createGpuQuery({ index = 0, queryFn = systemQuery, totalMib = 0,
       return { ...cached, queryHealthy: true, consecutiveFailures: 0, hasSuccessfulReading: true };
     } catch (error) {
       consecutiveFailures += 1;
+      const failure = classifyGpuQueryFailure(error);
       if (consecutiveFailures === 1) {
-        logger?.warn?.(`vramgate: GPU query failed, using cached/bookkeeping values: ${error.message}`);
+        logger?.warn?.(`vramgate: GPU query failed, using cached/bookkeeping values: ${failure.message}`);
       }
       return {
         ...(cached ?? { used: 0, total: Math.max(0, Math.round(totalMib)) }),
         queryHealthy: false,
         consecutiveFailures,
-        hasSuccessfulReading: cached != null
+        hasSuccessfulReading: cached != null,
+        failureMessage: failure.message,
+        fatalFailure: failure.fatal
       };
     }
   };

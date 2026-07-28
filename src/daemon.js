@@ -1,5 +1,5 @@
 import net from 'node:net';
-import { unlink, chmod } from 'node:fs/promises';
+import { unlink, chmod, writeFile, rename, readFile } from 'node:fs/promises';
 import { createGpuQuery } from './gpu.js';
 import { createDecoder, encodeMessage } from './protocol.js';
 
@@ -14,6 +14,7 @@ export class VramgateDaemon {
     this.safety = Number(options.safety ?? options.safetyMib ?? 512);
     this.pollMs = Number(options.poll ?? options.pollMs ?? 2000);
     this.gpuFailureLimit = Math.max(1, Number(options.gpuFailureLimit ?? 3));
+    this.gpuFatalMarker = options.gpuFatalMarker ?? null;
     this.idleThreshold = Number(options.idleThreshold ?? options.idleThresholdMib ?? 1536);
     this.budget = options.budget == null ? null : Number(options.budget);
     this.live = { used: 0, total: this.budget == null ? 0 : this.budget + this.reserve };
@@ -35,6 +36,7 @@ export class VramgateDaemon {
     this.logger = options.logger === undefined ? console : options.logger;
     this.connectionSequence = 0;
     this.admissionBlocked = false;
+    this.gpuFatalSignaled = false;
     this.maxMessageBytes = Math.max(1, Number(options.maxMessageBytes ?? 1024 * 1024));
   }
 
@@ -120,9 +122,50 @@ export class VramgateDaemon {
     } else if (wasBlocked && !this.admissionBlocked && this.live.queryHealthy) {
       this.audit('gpu-query-recovered');
     }
+    if (this.live.queryHealthy) this.gpuFatalSignaled = false;
+    if (
+      this.gpuFatalMarker
+      && !this.gpuFatalSignaled
+      && this.live.hasSuccessfulReading
+      && this.live.fatalFailure
+      && this.live.consecutiveFailures >= this.gpuFailureLimit
+    ) {
+      this.gpuFatalSignaled = true;
+      const event = {
+        ts: new Date().toISOString(),
+        event: 'gpu-fatal',
+        bootId: await this.readBootId(),
+        consecutiveFailures: this.live.consecutiveFailures,
+        reason: this.live.failureMessage
+      };
+      this.audit('gpu-fatal', {
+        consecutiveFailures: event.consecutiveFailures,
+        reason: event.reason
+      });
+      await this.writeFatalMarker(event);
+    }
     this.updateBusy();
     this.scanQueue();
     return this.live;
+  }
+
+  async readBootId() {
+    try {
+      return (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim();
+    } catch {
+      return '';
+    }
+  }
+
+  async writeFatalMarker(event) {
+    const temporary = `${this.gpuFatalMarker}.${process.pid}.tmp`;
+    try {
+      await writeFile(temporary, `${JSON.stringify(event)}\n`, { mode: 0o600 });
+      await rename(temporary, this.gpuFatalMarker);
+    } catch (error) {
+      this.logger?.error?.(`vramgate: failed to write GPU fatal marker: ${error.message}`);
+      await unlink(temporary).catch(() => {});
+    }
   }
 
   handleConnection(socket) {

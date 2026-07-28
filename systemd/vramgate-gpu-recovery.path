@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for fatal GPU events reported by vramgate
+
+[Path]
+PathExists=/run/user/1000/vramgate-gpu-fatal
+Unit=vramgate-gpu-recovery.service
+
+[Install]
+WantedBy=multi-user.target

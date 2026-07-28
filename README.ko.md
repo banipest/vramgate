@@ -54,6 +54,8 @@ await training.preempted; // 콜백 대신 Promise로도 대기 가능
 
 GPU 조회는 마지막 정상 실측값을 잠깐 재사용하되, 기본 3회 연속 실패하면 신규 리스 승인을 중단합니다. 정상 실측이 돌아오면 대기열 처리를 자동으로 재개합니다. 임계값은 `--gpu-failure-limit` 또는 `VRAMGATE_GPU_FAILURE_LIMIT`로 바꿀 수 있습니다. 시작 직후 정상 실측을 한 번도 얻지 못한 상태에서는 곧바로 승인을 차단합니다.
 
+`VRAMGATE_GPU_FATAL_MARKER`를 지정하면, 정상 측정을 한 번 이상 마친 뒤 `GPU has fallen off the bus` 또는 장치 핸들 `Unknown Error`가 임계 횟수만큼 연속 발생할 때 JSON 마커를 원자적으로 기록합니다. 저장소의 `vramgate-gpu-recovery.path`는 이 마커를 받아 부팅당 한 번만 재부팅하고, 다음 부팅에서 GPU 인식 결과를 `/var/lib/vramgate-gpu-recovery/result`에 남깁니다. 일반적인 일시 조회 실패는 재부팅을 일으키지 않습니다.
+
 busy는 비선점 활성 리스나 대기 요청이 있거나, external이 `--idle-threshold`(기본 1536 MiB)를 넘을 때 참이 됩니다. 선점형 리스는 VRAM 조건과 `idleWindowMs` 동안 유휴였다는 조건을 모두 만족해야 승인됩니다. 승인 이후 busy 상태가 되면 데몬은 클라이언트에 `preempt` 이벤트만 보내며, 프로세스를 직접 종료하지는 않습니다. `status`에는 `busy`, `lastBusyAt`, `idleThreshold`와 각 리스·큐의 선점형 정보가 포함됩니다.
 
 ## 운영 감사 로그

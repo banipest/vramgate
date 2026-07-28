@@ -1,0 +1,11 @@
+[Unit]
+Description=Verify NVIDIA GPU after an automatic recovery reboot
+After=nvidia-persistenced.service
+ConditionPathExists=/var/lib/vramgate-gpu-recovery/pending
+
+[Service]
+Type=oneshot
+ExecStart=/home/banip/projects/vramgate/scripts/gpu-recovery-verify.sh
+
+[Install]
+WantedBy=multi-user.target

@@ -49,6 +49,7 @@ async function daemonCommand(options) {
     gpuFailureLimit: options['gpu-failure-limit'] == null
       ? Number(process.env.VRAMGATE_GPU_FAILURE_LIMIT ?? 3)
       : Number(options['gpu-failure-limit']),
+    gpuFatalMarker: options['gpu-fatal-marker'] ?? process.env.VRAMGATE_GPU_FATAL_MARKER,
     gpu: options.gpu == null ? undefined : Number(options.gpu),
     poll: options.poll == null ? undefined : Number(options.poll)
   });

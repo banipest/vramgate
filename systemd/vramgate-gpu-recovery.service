@@ -1,0 +1,7 @@
+[Unit]
+Description=Reboot once after a confirmed fatal NVIDIA GPU event
+
+[Service]
+Type=oneshot
+ExecStart=/home/banip/projects/vramgate/scripts/gpu-fatal-recover.sh
+TimeoutStartSec=30

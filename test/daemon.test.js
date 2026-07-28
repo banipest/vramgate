@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, stat } from 'node:fs/promises';
+import { mkdtemp, stat, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VramgateDaemon } from '../src/daemon.js';
@@ -24,6 +24,48 @@ async function setup(t, { gpu = { used: 0, total: 17408 }, budget = 17408, idleT
   t.after(async () => daemon.close());
   return { daemon, socket, setGpu(value) { reading = value; } };
 }
+
+test('fatal GPU failures write one recovery marker only after a successful reading', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'vramgate-fatal-'));
+  const marker = join(directory, 'gpu-fatal');
+  let reading = { used: 100, total: 17408 };
+  const daemon = new VramgateDaemon({
+    socket: join(directory, 'gate.sock'), budget: 17408, reserve: 0,
+    poll: 100000, gpuFailureLimit: 2, gpuFatalMarker: marker,
+    queryFn: async () => {
+      if (reading instanceof Error) throw reading;
+      return reading;
+    },
+    logger: null
+  });
+  await daemon.start();
+  t.after(async () => daemon.close());
+
+  reading = new Error('Unable to determine the device handle for GPU0: Unknown Error');
+  await daemon.poll();
+  await assert.rejects(readFile(marker, 'utf8'), { code: 'ENOENT' });
+  await daemon.poll();
+  const event = JSON.parse(await readFile(marker, 'utf8'));
+  assert.equal(event.event, 'gpu-fatal');
+  assert.equal(event.consecutiveFailures, 2);
+  assert.match(event.reason, /device handle/);
+});
+
+test('an already-broken GPU at daemon startup does not request a reboot', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'vramgate-unarmed-'));
+  const marker = join(directory, 'gpu-fatal');
+  const daemon = new VramgateDaemon({
+    socket: join(directory, 'gate.sock'), budget: 17408, reserve: 0,
+    poll: 100000, gpuFailureLimit: 2, gpuFatalMarker: marker,
+    queryFn: async () => { throw new Error('GPU has fallen off the bus'); },
+    logger: null
+  });
+  await daemon.start();
+  t.after(async () => daemon.close());
+  await daemon.poll();
+  await daemon.poll();
+  await assert.rejects(readFile(marker, 'utf8'), { code: 'ENOENT' });
+});
 
 function remainsPending(promise, ms = 40) {
   return Promise.race([

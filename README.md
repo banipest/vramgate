@@ -54,6 +54,8 @@ External usage is defined as the measured `nvidia-smi` usage minus the active ma
 
 GPU queries reuse the last good measurement briefly, but after 3 consecutive failures (the default) new-lease admission is halted. Admission resumes automatically once a good measurement returns. The threshold can be changed with `--gpu-failure-limit` or `VRAMGATE_GPU_FAILURE_LIMIT`. At startup, before any good measurement has been obtained, admission is blocked immediately.
 
+When `VRAMGATE_GPU_FATAL_MARKER` is set, vramgate atomically writes a JSON marker after the configured number of consecutive fatal device-loss errors, but only after at least one successful reading in the current daemon lifetime. The included `vramgate-gpu-recovery.path` can consume that marker, reboot at most once per boot, and record post-boot GPU verification in `/var/lib/vramgate-gpu-recovery/result`. Ordinary transient query failures never request a reboot.
+
 `busy` is true when there is a non-preemptible active lease or a queued request, or when external usage exceeds `--idle-threshold` (default 1536 MiB). A preemptible lease is admitted only when both the VRAM condition and the "idle for `idleWindowMs`" condition are met. If the system becomes busy afterward, the daemon only sends a `preempt` event to the client — it never terminates the process directly. `status` includes `busy`, `lastBusyAt`, `idleThreshold`, and the preemptible details of each lease and queue entry.
 
 ## Operational audit log
