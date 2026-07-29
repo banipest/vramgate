@@ -25,9 +25,22 @@ if [ -f "$state_dir/pending" ] && [ "$(cat "$state_dir/pending")" = "$current_bo
 fi
 printf '%s\n' "$current_boot" > "$state_dir/pending"
 chmod 0644 "$state_dir/pending"
-logger -t vramgate-recovery "GPU fatal event confirmed; reboot scheduled"
+logger -t vramgate-recovery "GPU fatal event confirmed; cold power cycle scheduled"
 rm -f "$marker"
 
 # Give the unprivileged Discord notifier a bounded chance to deliver the warning.
 sleep "${VRAMGATE_REBOOT_DELAY_SEC:-10}"
-systemctl reboot
+
+# A warm reboot hangs at POST while the firmware retries the dead GPU, and
+# this box has no BMC — someone had to press the power button (07-18, 07-30).
+# Instead arm the RTC alarm and fully power off (S5 drops the GPU's 12V
+# rails, same effect as the button) so the board wakes itself cold.
+# The delay must comfortably exceed worst-case shutdown time: an alarm that
+# fires while still shutting down is consumed and the box never wakes.
+if rtcwake -m no -s "${VRAMGATE_RTC_WAKE_DELAY_SEC:-300}"; then
+  logger -t vramgate-recovery "RTC wake armed; powering off for cold cycle"
+  systemctl poweroff
+else
+  logger -t vramgate-recovery "rtcwake failed; falling back to warm reboot"
+  systemctl reboot
+fi
