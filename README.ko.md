@@ -88,6 +88,12 @@ systemctl --user enable --now vramgate-custodian@ollama
 systemctl --user enable --now vramgate-custodian@comfyui
 ```
 
+ComfyUI 작업은 `comfyui:sdxl`, `comfyui:h3`, `comfyui:upscale`처럼 이름공간 label을
+사용합니다(기존 `sdxl`도 계속 지원). ComfyUI custodian은 프로세스 RSS도 추적합니다.
+10분 연속 유휴 뒤 `/free`를 호출해도 RSS가 8GiB 이상이면 제한된 재시작 요청을 만들고,
+root 소유 `vramgate-comfyui-restart.path`가 ComfyUI queue와 VRAMGate demand를 두 번
+재확인한 뒤 `comfyui.service`만 재시작합니다.
+
 ## 향후 작업
 
 - Backfill은 의도적으로 보류합니다. 리스 실행시간 상한이나 강제 선점이 없는 상태에서

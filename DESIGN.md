@@ -93,6 +93,12 @@ try { /* ... */ } finally { await lease.release(); }
 - `off`(기본): 연동은 no-op 패스스루 → 현행 동작(일반 VRAM 사용).
 - `on`: GPU 무거운 호출을 `client.withLease(cost, …)`로 감싼다.
 
+ComfyUI 작업 label은 `comfyui:<workload>`를 정본으로 사용한다. Custodian은 이 접두사를
+같은 백엔드 수요로 취급한다. GPU cache lease와 별개로 ComfyUI queue가 비고 같은 백엔드
+수요가 10분 연속 없을 때 host RSS를 확인하며, `/free` 뒤에도 8GiB 이상이면 root-owned
+고정 helper에 `comfyui.service` 재시작만 요청한다. Helper는 queue와 lease를 두 번
+재검증하여 요청-실행 사이의 새 작업 경합을 차단한다.
+
 ## nvidia-smi 추상화 (`gpu.js`)
 `nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits -i <index>` 실행. 마지막 정상값 캐시. 실패 시 bookkeeping-only(external=0, granted 기준)로 폴백하고 로그.
 

@@ -88,6 +88,13 @@ systemctl --user enable --now vramgate-custodian@ollama
 systemctl --user enable --now vramgate-custodian@comfyui
 ```
 
+ComfyUI jobs should use namespaced labels such as `comfyui:sdxl`, `comfyui:h3`, or
+`comfyui:upscale` (the legacy `sdxl` label remains supported). The ComfyUI custodian also
+tracks process RSS. After ten continuous idle minutes, if `/free` leaves at least 8 GiB
+resident, it writes a narrow restart request consumed by the root-owned
+`vramgate-comfyui-restart.path`; the helper rechecks both the ComfyUI queue and VRAMGate
+demand twice before restarting only `comfyui.service`.
+
 ## Roadmap
 
 - Backfill remains deliberately deferred. Without bounded lease runtimes or enforceable

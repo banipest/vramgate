@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { open, readFile, readdir } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { VramgateClient } from './client.js';
 
@@ -117,8 +117,30 @@ function createOllamaBackend({ logger = console } = {}) {
 function createComfyuiBackend({ logger = console } = {}) {
   const baseUrl = process.env.VRAMGATE_COMFYUI_URL ?? 'http://127.0.0.1:8188';
   const processMatch = new RegExp(process.env.VRAMGATE_COMFYUI_PROC_MATCH ?? 'ComfyUI');
+  const restartMarker = process.env.VRAMGATE_COMFYUI_RESTART_MARKER
+    ?? '/run/user/1000/vramgate-comfyui-restart.json';
+
+  async function matchingProcesses() {
+    const matches = [];
+    for (const entry of await readdir('/proc', { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^\d+$/.test(entry.name)) continue;
+      try {
+        const cmdline = (await readFile(`/proc/${entry.name}/cmdline`, 'utf8')).replaceAll('\0', ' ');
+        if (!processMatch.test(cmdline)) continue;
+        processMatch.lastIndex = 0;
+        const status = await readFile(`/proc/${entry.name}/status`, 'utf8');
+        const rss = Number(status.match(/^VmRSS:\s+(\d+)\s+kB$/m)?.[1] ?? 0);
+        matches.push({ pid: Number(entry.name), rssMib: Math.round(rss / 1024) });
+      } catch {
+        // Process exited while /proc was being inspected.
+      } finally {
+        processMatch.lastIndex = 0;
+      }
+    }
+    return matches;
+  }
   return {
-    sameBackendLabels: new Set(['sdxl']),
+    sameBackendLabels: new Set(['sdxl', 'comfyui']),
     async queryResidentMib() {
       const { stdout } = await withRetry(() => execFileAsync('nvidia-smi', [
           '--query-compute-apps=pid,used_gpu_memory',
@@ -145,6 +167,23 @@ function createComfyuiBackend({ logger = console } = {}) {
         body: JSON.stringify({ unload_models: true, free_memory: true })
       });
       if (!response.ok) throw new Error(`ComfyUI /free returned ${response.status}`);
+    },
+    async queryHostResidentMib() {
+      return (await matchingProcesses()).reduce((sum, item) => sum + item.rssMib, 0);
+    },
+    async isIdle() {
+      const response = await fetchWithRetry(endpoint(baseUrl, 'queue'), undefined, { logger });
+      const queue = await response.json();
+      return (queue.queue_running?.length ?? 0) === 0 && (queue.queue_pending?.length ?? 0) === 0;
+    },
+    async requestRestart(details) {
+      const handle = await open(restartMarker, 'wx', 0o600);
+      try {
+        await handle.writeFile(`${JSON.stringify({ version: 1, ...details })}\n`);
+      } finally {
+        await handle.close();
+      }
+      logger.log?.('[custodian]', JSON.stringify({ event: 'host-restart-request', backend: 'comfyui', ...details }));
     }
   };
 }
@@ -156,7 +195,7 @@ export const BACKENDS = Object.freeze({
 
 export function hasActiveSameBackend(status, labels) {
   const matches = item => item.preemptible === false && (
-    labels.has(item.label)
+    [...labels].some(label => item.label === label || item.label.startsWith(`${label}:`))
     || (labels.has('llm') && item.label.startsWith('ollama:model:'))
   );
   return status.leases.some(matches) || status.queue.some(matches);
@@ -168,6 +207,9 @@ export function createCustodian({
   minMib = 300,
   priority = -1000,
   confirmations = positiveInteger(process.env.VRAMGATE_RELEASE_CONFIRMATIONS, 2),
+  hostIdleMs = positiveInteger(process.env.VRAMGATE_COMFYUI_HOST_IDLE_MS, 10 * 60_000),
+  hostRestartMib = positiveInteger(process.env.VRAMGATE_COMFYUI_HOST_RESTART_MIB, 8192),
+  now = () => Date.now(),
   logger = console
 }) {
   const adapter = typeof backend === 'string'
@@ -181,6 +223,8 @@ export function createCustodian({
   let lease = null;
   let evicting = false;
   let belowCount = 0;
+  let hostIdleSince = null;
+  let hostRestartRequested = false;
 
   async function onPreempt() {
     if (!lease || evicting) return;
@@ -242,6 +286,27 @@ export function createCustodian({
         belowCount = 0;
       }
     }
+
+    if (adapter.queryHostResidentMib && adapter.isIdle && adapter.requestRestart) {
+      const status = await client.status();
+      const idle = !hasActiveSameBackend(status, adapter.sameBackendLabels) && await adapter.isIdle();
+      if (!idle) {
+        hostIdleSince = null;
+        hostRestartRequested = false;
+      } else {
+        hostIdleSince ??= now();
+        const rssMib = await adapter.queryHostResidentMib();
+        if (rssMib < hostRestartMib) hostRestartRequested = false;
+        if (!hostRestartRequested && now() - hostIdleSince >= hostIdleMs && rssMib >= hostRestartMib) {
+          await adapter.unload();
+          const statusAfterUnload = await client.status();
+          if (!hasActiveSameBackend(statusAfterUnload, adapter.sameBackendLabels) && await adapter.isIdle()) {
+            await adapter.requestRestart({ requestedAt: now(), rssMib, reason: 'idle-host-cache' });
+            hostRestartRequested = true;
+          }
+        }
+      }
+    }
   }
 
   return {
@@ -249,6 +314,8 @@ export function createCustodian({
     ensureLease,
     onPreempt,
     tick,
+    get hostIdleSince() { return hostIdleSince; },
+    get hostRestartRequested() { return hostRestartRequested; },
     get lease() { return lease; },
     get evicting() { return evicting; }
   };

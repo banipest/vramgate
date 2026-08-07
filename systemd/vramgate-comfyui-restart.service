@@ -1,0 +1,7 @@
+[Unit]
+Description=Restart idle ComfyUI to release host RAM
+After=comfyui.service
+
+[Service]
+Type=oneshot
+ExecStart=/home/banip/.local/bin/node /home/banip/projects/vramgate/scripts/comfyui-restart-helper.mjs

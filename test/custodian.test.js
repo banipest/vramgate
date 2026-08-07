@@ -4,7 +4,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VramgateClient } from '../src/client.js';
-import { BACKENDS, createCustodian, fetchWithRetry } from '../src/custodian.js';
+import { BACKENDS, createCustodian, fetchWithRetry, hasActiveSameBackend } from '../src/custodian.js';
 import { VramgateDaemon } from '../src/daemon.js';
 
 async function setup(t) {
@@ -266,4 +266,38 @@ test('active vlm demand prevents ollama model unload on preemption', async t => 
 
   assert.equal(context.unloads, 0);
   await lease.release();
+});
+
+test('same-backend labels match namespaced comfyui demand', () => {
+  const status = { leases: [{ label: 'comfyui:h3', preemptible: false }], queue: [] };
+  assert.equal(hasActiveSameBackend(status, new Set(['sdxl', 'comfyui'])), true);
+});
+
+test('host cache restart requires sustained idle, high RSS, and a final idle confirmation', async t => {
+  const context = await setup(t);
+  let clock = 0;
+  let idle = true;
+  let rssMib = 12000;
+  let restarts = 0;
+  context.adapter.queryHostResidentMib = async () => rssMib;
+  context.adapter.isIdle = async () => idle;
+  context.adapter.requestRestart = async () => { restarts++; };
+  const custodian = createCustodian({
+    backend: context.adapter, socket: context.socket, minMib: 5000,
+    hostIdleMs: 1000, hostRestartMib: 8192, now: () => clock
+  });
+  t.after(() => custodian.client.close());
+
+  await custodian.tick();
+  clock = 999;
+  await custodian.tick();
+  assert.equal(restarts, 0);
+  clock = 1000;
+  await custodian.tick();
+  assert.equal(restarts, 1);
+
+  idle = false;
+  await custodian.tick();
+  assert.equal(custodian.hostIdleSince, null);
+  rssMib = 1000;
 });

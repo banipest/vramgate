@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for validated VRAMGate ComfyUI RAM-reclaim requests
+
+[Path]
+PathExists=/run/user/1000/vramgate-comfyui-restart.json
+Unit=vramgate-comfyui-restart.service
+
+[Install]
+WantedBy=multi-user.target
