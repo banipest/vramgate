@@ -3,16 +3,17 @@ import { defaultSocketPath } from './daemon.js';
 import { createDecoder, encodeMessage } from './protocol.js';
 
 function preemptibleLeaseFields() {
-  let resolvePreempted;
-  const callbacks = new Set();
-  const preempted = new Promise(resolve => { resolvePreempted = resolve; });
+  let trigger;
+  const preempted = new Promise(resolve => { trigger = resolve; });
   return {
-    callbacks,
     preempted,
-    trigger(message) {
-      resolvePreempted(message);
-      for (const callback of callbacks) callback(message);
-      callbacks.clear();
+    trigger,
+    // Goes through the promise so a preempt that arrived with the grant still
+    // reaches a callback registered after acquire() returned.
+    onPreempt(callback) {
+      let active = true;
+      void preempted.then(message => { if (active) callback(message); });
+      return () => { active = false; };
     }
   };
 }
@@ -21,10 +22,7 @@ function noopLease(mib) {
   const preemption = preemptibleLeaseFields();
   return {
     leaseId: null, mib, noop: true, preempted: preemption.preempted,
-    onPreempt(callback) {
-      preemption.callbacks.add(callback);
-      return () => preemption.callbacks.delete(callback);
-    },
+    onPreempt: preemption.onPreempt,
     async release() {}
   };
 }
@@ -155,10 +153,7 @@ export class VramgateClient {
         noop: false,
         preemptible: Boolean(message.preemptible),
         preempted: preemption.preempted,
-        onPreempt(callback) {
-          preemption.callbacks.add(callback);
-          return () => preemption.callbacks.delete(callback);
-        },
+        onPreempt: preemption.onPreempt,
         release: async () => {
           if (!lease.leaseId) return;
           const leaseId = lease.leaseId;
@@ -168,12 +163,11 @@ export class VramgateClient {
           await response;
         }
       };
-      preemption.trigger = preemption.trigger.bind(preemption);
       this.leases.set(lease.leaseId, preemption);
       const earlyPreempt = this.earlyPreempts.get(lease.leaseId);
       if (earlyPreempt) {
         this.earlyPreempts.delete(lease.leaseId);
-        queueMicrotask(() => preemption.trigger(earlyPreempt));
+        preemption.trigger(earlyPreempt);
       }
       return lease;
     } catch (error) {

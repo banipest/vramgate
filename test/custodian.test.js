@@ -124,6 +124,21 @@ test('different-backend demand unloads resident models and releases the cache le
   await lease.release();
 });
 
+test('different-backend demand already queued before the cache lease still unloads models', async t => {
+  const context = await setup(t);
+  const foreground = new VramgateClient({ socket: context.socket, failOpen: false });
+  t.after(() => foreground.close());
+  context.daemon.live = { ...context.daemon.live, used: 2048 };
+  const waiting = foreground.acquire(3072, { label: 'game' });
+  await waitFor(() => context.daemon.status().queue.length === 1);
+
+  await context.custodian.tick();
+  await waitFor(() => context.unloads === 1 && context.daemon.status().leases.every(item => item.label === 'game'));
+  context.daemon.live = { ...context.daemon.live, used: 0 };
+  context.daemon.scanQueue();
+  await (await waiting).release();
+});
+
 test('same-backend demand yields the cache lease without unloading models', async t => {
   const context = await setup(t);
   await context.custodian.ensureLease();

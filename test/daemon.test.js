@@ -218,6 +218,28 @@ test('immediate preempt delivered with grant is not lost', async t => {
   await lease.release();
 });
 
+test('onPreempt registered after acquire still receives a preempt delivered with the grant', async t => {
+  const context = await setup(t, { gpu: { used: 0, total: 4096 }, budget: 4096 });
+  const cache = new VramgateClient({ socket: context.socket, failOpen: false });
+  const foreground = new VramgateClient({ socket: context.socket, failOpen: false });
+  t.after(() => { cache.close(); foreground.close(); });
+
+  const waiting = foreground.acquire(3072, { label: 'foreground' });
+  const adopted = await cache.acquire(2048, {
+    label: 'cache:test', preemptible: true, adopt: true, priority: -1000
+  });
+  const calls = [];
+  adopted.onPreempt(message => calls.push(message.leaseId));
+  const unsubscribe = adopted.onPreempt(() => calls.push('unsubscribed'));
+  unsubscribe();
+  await adopted.preempted;
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  assert.deepEqual(calls, [adopted.leaseId]);
+  await adopted.release();
+  await (await waiting).release();
+});
+
 test('cache adoption queues behind an active same-model request', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'vramgate-'));
   const socket = join(directory, 'gate.sock');
