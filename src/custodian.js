@@ -224,7 +224,7 @@ export function createCustodian({
   let evicting = false;
   let belowCount = 0;
   let hostIdleSince = null;
-  let hostRestartRequested = false;
+  let hostReclaim = null; // null -> 'freed' -> 'restart-requested'
 
   async function onPreempt() {
     if (!lease || evicting) return;
@@ -297,18 +297,19 @@ export function createCustodian({
       const idle = !hasActiveSameBackend(status, adapter.sameBackendLabels) && await adapter.isIdle();
       if (!idle) {
         hostIdleSince = null;
-        hostRestartRequested = false;
+        hostReclaim = null;
       } else {
         hostIdleSince ??= now();
         const rssMib = await adapter.queryHostResidentMib();
-        if (rssMib < hostRestartMib) hostRestartRequested = false;
-        if (!hostRestartRequested && now() - hostIdleSince >= hostIdleMs && rssMib >= hostRestartMib) {
+        if (rssMib < hostRestartMib) {
+          hostReclaim = null;
+        } else if (hostReclaim === 'freed') {
+          await adapter.requestRestart({ requestedAt: now(), rssMib, reason: 'idle-host-cache' });
+          hostReclaim = 'restart-requested';
+        } else if (!hostReclaim && now() - hostIdleSince >= hostIdleMs) {
+          // ComfyUI frees memory asynchronously, so the next tick judges the result.
           await adapter.unload();
-          const statusAfterUnload = await client.status();
-          if (!hasActiveSameBackend(statusAfterUnload, adapter.sameBackendLabels) && await adapter.isIdle()) {
-            await adapter.requestRestart({ requestedAt: now(), rssMib, reason: 'idle-host-cache' });
-            hostRestartRequested = true;
-          }
+          hostReclaim = 'freed';
         }
       }
     }
@@ -320,7 +321,7 @@ export function createCustodian({
     onPreempt,
     tick,
     get hostIdleSince() { return hostIdleSince; },
-    get hostRestartRequested() { return hostRestartRequested; },
+    get hostRestartRequested() { return hostReclaim === 'restart-requested'; },
     get lease() { return lease; },
     get evicting() { return evicting; }
   };

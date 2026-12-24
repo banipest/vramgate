@@ -377,10 +377,38 @@ test('host cache restart requires sustained idle, high RSS, and a final idle con
   assert.equal(restarts, 0);
   clock = 1000;
   await custodian.tick();
+  assert.equal(context.unloads, 1);
+  assert.equal(restarts, 0);
+  await custodian.tick();
+  await custodian.tick();
+  assert.equal(context.unloads, 1);
   assert.equal(restarts, 1);
 
   idle = false;
   await custodian.tick();
   assert.equal(custodian.hostIdleSince, null);
   rssMib = 1000;
+});
+
+test('host cache restart is skipped when unloading already brought RSS down', async t => {
+  const context = await setup(t);
+  let clock = 0;
+  let rssMib = 12000;
+  const restarts = [];
+  context.adapter.unload = async () => { rssMib = 1500; };
+  context.adapter.queryHostResidentMib = async () => rssMib;
+  context.adapter.isIdle = async () => true;
+  context.adapter.requestRestart = async details => { restarts.push(details); };
+  const custodian = createCustodian({
+    backend: context.adapter, socket: context.socket, minMib: 5000,
+    hostIdleMs: 1000, hostRestartMib: 8192, now: () => clock
+  });
+  t.after(() => custodian.client.close());
+
+  await custodian.tick();
+  clock = 1000;
+  await custodian.tick();
+  assert.equal(rssMib, 1500);
+  await custodian.tick();
+  assert.deepEqual(restarts, []);
 });
