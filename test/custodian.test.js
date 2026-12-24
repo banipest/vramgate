@@ -139,6 +139,24 @@ test('different-backend demand already queued before the cache lease still unloa
   await (await waiting).release();
 });
 
+test('a failed release during preemption does not disable the custodian', async t => {
+  const context = await setup(t);
+  await context.custodian.ensureLease();
+  const handleMessage = context.daemon.handleMessage;
+  context.daemon.handleMessage = function (connection, message) {
+    if (message.type !== 'release') return handleMessage.call(this, connection, message);
+    context.daemon.handleMessage = handleMessage;
+    connection.socket.destroy();
+  };
+
+  await assert.rejects(context.custodian.onPreempt(), /connection closed/);
+  assert.equal(context.custodian.evicting, false);
+
+  context.adapter.queryResidentMib = async () => 2048;
+  await context.custodian.tick();
+  assert.equal(context.daemon.status().leases[0]?.label, 'cache:custom');
+});
+
 test('same-backend demand yields the cache lease without unloading models', async t => {
   const context = await setup(t);
   await context.custodian.ensureLease();

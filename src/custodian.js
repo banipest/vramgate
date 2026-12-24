@@ -238,8 +238,11 @@ export function createCustodian({
         : !hasActiveSameBackend(status, adapter.sameBackendLabels);
       if (shouldUnload) await adapter.unload();
     } finally {
-      await current.release();
-      evicting = false;
+      try {
+        await current.release();
+      } finally {
+        evicting = false;
+      }
     }
   }
 
