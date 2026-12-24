@@ -7,8 +7,10 @@ Wants=vramgate.service
 Type=simple
 WorkingDirectory=%h/projects/vramgate
 # comfyui 인스턴스의 GPU 프로세스 매칭용(실행 cmdline이 .../comfyui/venv/bin/python main.py).
+# 같은 venv로 도는 업스케일 같은 별도 작업은 자기 리스가 있으므로 서버만 잡는다.
+# systemd는 역슬래시 정규식 표기(\S, \.)가 든 줄을 통째로 무시하므로 쓰지 않는다.
 # ollama 인스턴스는 이 값을 읽지 않으므로 무해하다.
-Environment=VRAMGATE_COMFYUI_PROC_MATCH=comfyui/venv
+Environment="VRAMGATE_COMFYUI_PROC_MATCH=^[^ ]*/comfyui/venv/bin/python[^ ]* main[.]py"
 Environment=VRAMGATE_COMFYUI_HOST_IDLE_MS=600000
 Environment=VRAMGATE_COMFYUI_HOST_RESTART_MIB=8192
 ExecStart=/home/banip/.local/bin/node %h/projects/vramgate/bin/vramgate custodian --backend %i --socket /run/user/1000/vramgate.sock

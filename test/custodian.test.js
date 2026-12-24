@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VramgateClient } from '../src/client.js';
@@ -322,6 +323,37 @@ test('active vlm demand prevents ollama model unload on preemption', async t => 
 test('same-backend labels match namespaced comfyui demand', () => {
   const status = { leases: [{ label: 'comfyui:h3', preemptible: false }], queue: [] };
   assert.equal(hasActiveSameBackend(status, new Set(['sdxl', 'comfyui'])), true);
+});
+
+test('custodian unit matches the ComfyUI server but not other jobs in its venv', async t => {
+  const unit = await readFile(new URL('../systemd/vramgate-custodian@.service', import.meta.url), 'utf8');
+  const [, match] = unit.match(/^Environment="?VRAMGATE_COMFYUI_PROC_MATCH=(.*?)"?$/m);
+  const directory = await mkdtemp(join(tmpdir(), 'vramgate-match-'));
+  await writeFile(join(directory, 'main.py'), 'setInterval(() => {}, 1000);');
+  const start = (...args) => {
+    const child = spawn(process.execPath, args, {
+      argv0: '/srv/comfyui/venv/bin/python', cwd: directory, stdio: 'ignore'
+    });
+    t.after(() => child.kill());
+    return child.pid;
+  };
+  const server = start('main.py', '--port', '8188');
+  const upscaler = start('-e', 'setInterval(() => {}, 1000)', 'direct-upscale.py');
+  await writeFile(
+    join(directory, 'nvidia-smi'),
+    `#!/bin/sh\necho "${server}, 3000"\necho "${upscaler}, 14062"\n`,
+    { mode: 0o755 }
+  );
+  const previous = { PATH: process.env.PATH, match: process.env.VRAMGATE_COMFYUI_PROC_MATCH };
+  t.after(() => {
+    process.env.PATH = previous.PATH;
+    if (previous.match === undefined) delete process.env.VRAMGATE_COMFYUI_PROC_MATCH;
+    else process.env.VRAMGATE_COMFYUI_PROC_MATCH = previous.match;
+  });
+  process.env.PATH = `${directory}:${previous.PATH}`;
+  process.env.VRAMGATE_COMFYUI_PROC_MATCH = match;
+
+  assert.equal(await BACKENDS.comfyui({ logger: null }).queryResidentMib(), 3000);
 });
 
 test('host cache restart requires sustained idle, high RSS, and a final idle confirmation', async t => {
