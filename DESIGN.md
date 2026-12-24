@@ -63,7 +63,7 @@ busy := 비선점 활성 리스 존재
 두 경우 모두 예상 종료 위반 처리, aging/starvation 방지, 우선순위별 예약 규칙과 감사 로그를 함께 설계해야 한다. 홈서버의 장시간·종료시각 불명 작업에는 엄격한 priority/FIFO가 더 안전한 기본값이다.
 
 ## 리스 생명주기
-- grant → `{leaseId, mib}`. 연결 바인딩(소켓 close = 그 연결 모든 리스 release). 명시적 `release`. TTL/heartbeat는 v1 선택(연결 바인딩으로 충분, 옵션 설정만 남겨둠).
+- grant → `{leaseId, mib}`. 연결 바인딩(소켓 close = 그 연결 모든 리스 release). 명시적 `release`. 데몬 쪽에서 연결이 끊기면 클라이언트도 보유 리스를 무효로 하고 `lease.preempted`/`onPreempt`에 `reason:"connection-lost"`를 알린다. TTL/heartbeat는 v1 선택(연결 바인딩으로 충분, 옵션 설정만 남겨둠).
 
 ## CLI
 - `vramgate daemon [--budget MIB] [--reserve MIB] [--safety MIB] [--socket PATH] [--gpu N] [--poll MS]` — 브로커 실행(systemd 유닛도 이걸 호출).

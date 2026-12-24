@@ -228,9 +228,11 @@ export function createCustodian({
 
   async function onPreempt() {
     if (!lease || evicting) return;
-    evicting = true;
     const current = lease;
     lease = null;
+    // Lost broker connection, not demand: keep the models, the next tick re-adopts.
+    if (!current.leaseId) return;
+    evicting = true;
     try {
       const status = await client.status();
       const shouldUnload = adapter.shouldUnload

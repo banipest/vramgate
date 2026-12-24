@@ -183,6 +183,30 @@ test('closing a connection releases all of its leases and rescans', async t => {
   await lease.release();
 });
 
+test('losing the broker connection ends held leases', async t => {
+  const { daemon, socket } = await setup(t);
+  const client = new VramgateClient({ socket, failOpen: false });
+  const closing = new VramgateClient({ socket, failOpen: false });
+  const lease = await client.acquire(1024);
+  const closedByOwner = await closing.acquire(1024);
+  let ownerPreempted = false;
+  closedByOwner.onPreempt(() => { ownerPreempted = true; });
+  const { leaseId } = lease;
+
+  closing.close();
+  await daemon.close();
+  const message = await Promise.race([
+    lease.preempted,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('lease still held')), 500))
+  ]);
+
+  assert.deepEqual(message, { type: 'preempt', leaseId, reason: 'connection-lost' });
+  assert.equal(lease.leaseId, null);
+  assert.equal(client.leases.size, 0);
+  await lease.release();
+  assert.equal(ownerPreempted, false);
+});
+
 test('immediate preempt delivered with grant is not lost', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'vramgate-'));
   const socket = join(directory, 'gate.sock');

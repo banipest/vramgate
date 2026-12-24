@@ -157,6 +157,24 @@ test('a failed release during preemption does not disable the custodian', async 
   assert.equal(context.daemon.status().leases[0]?.label, 'cache:custom');
 });
 
+test('a restarted broker gets the cache lease back without unloading models', async t => {
+  const context = await setup(t);
+  await context.custodian.ensureLease();
+  await context.daemon.close();
+  await waitFor(() => context.custodian.lease === null);
+
+  const restarted = new VramgateDaemon({
+    socket: context.socket, budget: 4096, reserve: 0, safety: 0, poll: 100000,
+    queryFn: async () => ({ used: 0, total: 4096 }), logger: null
+  });
+  await restarted.start();
+  t.after(() => restarted.close());
+  await context.custodian.tick();
+
+  assert.equal(restarted.status().leases[0]?.label, 'cache:custom');
+  assert.equal(context.unloads, 0);
+});
+
 test('same-backend demand yields the cache lease without unloading models', async t => {
   const context = await setup(t);
   await context.custodian.ensureLease();

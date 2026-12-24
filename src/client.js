@@ -71,7 +71,10 @@ export class VramgateClient {
         else this.failAll(error);
       });
       socket.once('close', () => {
-        if (this.socket === socket) this.socket = null;
+        if (this.socket === socket) {
+          this.socket = null;
+          this.dropLeases();
+        }
         this.failAll(new Error('vramgate connection closed'));
       });
     }).finally(() => {
@@ -101,6 +104,16 @@ export class VramgateClient {
   failAll(error) {
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
+  }
+
+  // The daemon releases every lease of a closed connection, so holders must stop
+  // treating theirs as valid. close() clears this.socket first and skips this.
+  dropLeases() {
+    for (const [leaseId, { lease, trigger }] of this.leases) {
+      lease.leaseId = null;
+      trigger({ type: 'preempt', leaseId, reason: 'connection-lost' });
+    }
+    this.leases.clear();
   }
 
   async request(message, types) {
@@ -163,7 +176,7 @@ export class VramgateClient {
           await response;
         }
       };
-      this.leases.set(lease.leaseId, preemption);
+      this.leases.set(lease.leaseId, { lease, trigger: preemption.trigger });
       const earlyPreempt = this.earlyPreempts.get(lease.leaseId);
       if (earlyPreempt) {
         this.earlyPreempts.delete(lease.leaseId);
@@ -202,6 +215,7 @@ export class VramgateClient {
   close() {
     this.socket?.end();
     this.socket = null;
+    this.leases.clear();
     this.earlyPreempts.clear();
   }
 }
