@@ -68,7 +68,7 @@ busy := 비선점 활성 리스 존재
 ## CLI
 - `vramgate daemon [--budget MIB] [--reserve MIB] [--safety MIB] [--socket PATH] [--gpu N] [--poll MS]` — 브로커 실행(systemd 유닛도 이걸 호출).
 - `vramgate run --vram 8G [--priority N] [--label L] [--wait-timeout S] -- <cmd...>` — 리스 획득 후 cmd를 자식으로 spawn, cmd 종료 시 release. **cmd exit code 그대로 전파.** ComfyUI/게임/수동 실행 래퍼가 이것.
-- `vramgate idle-run --vram 12G --idle 5m [--priority -100] [--stop-grace 30s] [--label train] -- <cmd...>` — 유휴 grant 후 실행. preempt 시 SIGTERM, grace 뒤 SIGKILL, release 후 다시 등록한다. 자발 종료 시 해당 코드로 끝나고 Ctrl-C 시 자식 종료와 release를 수행한다.
+- `vramgate idle-run --vram 12G --idle 5m [--priority -100] [--stop-grace 30s] [--label train] -- <cmd...>` — 유휴 grant 후 실행. preempt 시 SIGTERM, grace 뒤 SIGKILL, release 후 다시 등록한다. 브로커 연결이 끊기면 자식은 그대로 두고, 브로커가 돌아오면 `adopt`로 리스를 다시 등록한다. 자발 종료 시 해당 코드로 끝나고 Ctrl-C 시 자식 종료와 release를 수행한다.
 - `vramgate hold --vram 8G [--label gaming]` — 획득 후 SIGINT(Ctrl-C)까지 유지. 게임 스트리밍 등 인터랙티브 예약용. 획득되면 메시지 출력.
 - `vramgate status [--json]` — 예산, live used/free/total, external, 활성 리스(id·label·mib), 대기 큐(cost·priority·나이) 표시.
 - 단위 파싱: `8G`/`8192M`/`8192`(기본 MiB), 시간은 `5m`/`30s`/`90`(기본 초).

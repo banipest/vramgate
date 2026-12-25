@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { VramgateDaemon, defaultSocketPath } from '../src/daemon.js';
 import { VramgateClient } from '../src/client.js';
 import { BACKENDS, runCustodian } from '../src/custodian.js';
 import { parseDurationMs, parseMib } from '../src/units.js';
+
+const RECONNECT_MS = 1000;
 
 const HELP = `Usage:
   vramgate daemon [--budget MIB] [--reserve MIB] [--safety MIB] [--idle-threshold MIB] [--gpu-failure-limit N] [--socket PATH] [--gpu N] [--poll MS]
@@ -121,6 +124,21 @@ async function terminateChild(child, graceMs) {
   }
 }
 
+// Registers a child that outlived its broker, once a broker is back. Returns null
+// if the child exits first.
+async function readoptLease(client, mib, request, child, exited) {
+  while (child.exitCode == null && child.signalCode == null) {
+    try {
+      const lease = await client.acquire(mib, { ...request, adopt: true });
+      if (!lease.noop) return lease;
+    } catch {
+      // The broker went away again before answering.
+    }
+    await Promise.race([exited, delay(RECONNECT_MS, undefined, { ref: false })]);
+  }
+  return null;
+}
+
 async function idleRunCommand(options, command) {
   if (!command.length) throw new Error('a command is required after --');
   if (options.vram == null) throw new Error('--vram is required');
@@ -128,6 +146,12 @@ async function idleRunCommand(options, command) {
   const mib = parseMib(options.vram);
   const idleWindowMs = parseDurationMs(options.idle);
   const graceMs = parseDurationMs(options['stop-grace'] ?? '30s');
+  const request = {
+    preemptible: true,
+    idleWindowMs,
+    priority: Number(options.priority ?? -100),
+    label: options.label ?? 'train'
+  };
   const client = new VramgateClient({ socket: socketOption(options) });
   let interrupted = false;
   let child = null;
@@ -141,12 +165,7 @@ async function idleRunCommand(options, command) {
     while (!interrupted) {
       let lease;
       try {
-        lease = await client.acquire(mib, {
-          preemptible: true,
-          idleWindowMs,
-          priority: Number(options.priority ?? -100),
-          label: options.label ?? 'train'
-        });
+        lease = await client.acquire(mib, request);
       } catch (error) {
         if (interrupted) break;
         throw error;
@@ -157,10 +176,17 @@ async function idleRunCommand(options, command) {
       }
       child = spawn(command[0], command.slice(1), { stdio: 'inherit' });
       const exited = waitForChild(child);
-      const outcome = await Promise.race([
+      const nextOutcome = () => Promise.race([
         exited.then(result => ({ type: 'exit', result })),
-        lease.preempted.then(() => ({ type: 'preempt' }))
+        lease.preempted.then(({ reason }) => ({ type: 'preempt', reason }))
       ]);
+      let outcome = await nextOutcome();
+      // A lost broker is not demand for the GPU, so the child keeps running.
+      while (outcome.reason === 'connection-lost') {
+        const adopted = await readoptLease(client, mib, request, child, exited);
+        if (adopted) lease = adopted;
+        outcome = adopted ? await nextOutcome() : { type: 'exit', result: await exited };
+      }
       if (outcome.type === 'preempt' || interrupted) {
         await terminateChild(child, graceMs);
         await exited;
